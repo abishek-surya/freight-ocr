@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+*.egg-info/
+
+# Environment files (NEVER commit these — they contain secrets)
+.env
+.env.local
+
+# Storage (uploaded files — don't commit customer documents)
+storage/uploads/*
+storage/processed/*
+!storage/uploads/.gitkeep
+!storage/processed/.gitkeep
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker
+*.log
+
+# Test artifacts
+tests/output/
+tests/samples/*.jpg
+tests/samples/*.jpeg
+tests/samples/*.png
+tests/samples/*.pdf
+*.save

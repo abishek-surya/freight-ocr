@@ -1,0 +1,943 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Freight OCR — Trip Review</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <style>
+    .state-fade { animation: fadeIn 0.3s ease-out; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    .spin-slow { animation: spin 1.4s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .pulse-dot { animation: pulse 1.4s ease-in-out infinite; }
+    .pulse-dot:nth-child(2) { animation-delay: 0.2s; }
+    .pulse-dot:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes pulse { 0%, 80%, 100% { opacity: 0.3; transform: scale(0.85); } 40% { opacity: 1; transform: scale(1); } }
+    .preview-img { transition: transform 0.25s ease; transform-origin: center center; }
+  </style>
+</head>
+<body class="bg-sky-50 min-h-screen text-slate-800 antialiased">
+
+<!-- ========== STATE 1: UPLOAD ========== -->
+<div id="state-upload" class="min-h-screen flex items-start justify-center px-4 py-12">
+  <div class="max-w-3xl w-full state-fade">
+    <div class="text-center mb-10">
+      <h1 class="text-4xl font-bold text-slate-900 mb-2">Freight OCR</h1>
+      <p class="text-slate-600">Upload all documents for a trip — system identifies and extracts each automatically</p>
+    </div>
+
+    <div id="dropzone" class="bg-white border-2 border-dashed border-sky-300 rounded-xl p-12 text-center cursor-pointer hover:border-sky-500 hover:bg-sky-50/60 transition-all duration-200">
+      <svg class="mx-auto w-12 h-12 text-sky-400 mb-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
+      </svg>
+      <p class="text-slate-700 font-medium mb-1">Drop documents here, or click to browse</p>
+      <p class="text-xs text-slate-500">LR, Invoice, E-Way Bill, POD, Load Memo — JPG, PNG, PDF up to 20MB each</p>
+      <input type="file" id="file-input" class="hidden" accept=".jpg,.jpeg,.png,.pdf" multiple />
+    </div>
+
+    <div id="file-list" class="hidden mt-4 bg-white rounded-lg border border-slate-200 overflow-hidden state-fade">
+      <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
+        <span class="text-sm font-medium text-slate-700"><span id="file-count">0</span> file(s) ready</span>
+        <button id="add-more-btn" class="text-xs text-sky-700 hover:text-sky-900 font-medium">+ Add more</button>
+      </div>
+      <div id="file-list-items"></div>
+    </div>
+
+    <button id="upload-btn" disabled class="mt-6 w-full bg-sky-600 hover:bg-sky-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-medium py-3 px-6 rounded-lg transition-colors duration-200">
+      Process Trip Documents
+    </button>
+
+    <p class="text-center text-xs text-slate-500 mt-4">No need to label files — the system identifies each document type automatically</p>
+
+    <!-- Backend connectivity banner -->
+    <div id="health-banner" class="hidden mt-4 rounded-lg px-4 py-3 text-sm flex items-center gap-2 state-fade">
+      <span id="health-dot" class="w-2 h-2 rounded-full flex-shrink-0"></span>
+      <span id="health-text"></span>
+    </div>
+  </div>
+</div>
+
+<!-- ========== STATE 2: PROCESSING ========== -->
+<div id="state-processing" class="hidden min-h-screen flex items-center justify-center px-4 py-12">
+  <div class="max-w-md w-full text-center state-fade">
+    <svg class="mx-auto w-16 h-16 text-sky-500 spin-slow mb-6" fill="none" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="40 60" />
+    </svg>
+    <h2 class="text-xl font-semibold text-slate-900 mb-2">Processing trip documents</h2>
+    <p id="processing-progress" class="text-sm text-slate-600 mb-6"></p>
+
+    <div class="bg-white rounded-lg border border-slate-200 p-4 mb-4">
+      <p id="processing-current" class="text-sm text-slate-800 font-medium truncate"></p>
+      <p id="processing-status" class="text-xs text-slate-500 mt-1">Detecting text regions&hellip;</p>
+      <div class="flex justify-center gap-1 mt-3">
+        <div class="w-2 h-2 bg-sky-500 rounded-full pulse-dot"></div>
+        <div class="w-2 h-2 bg-sky-500 rounded-full pulse-dot"></div>
+        <div class="w-2 h-2 bg-sky-500 rounded-full pulse-dot"></div>
+      </div>
+    </div>
+    <p class="text-xs text-slate-500">Each document takes 30–60 seconds</p>
+  </div>
+</div>
+
+<!-- ========== STATE 3: REVIEW ========== -->
+<div id="state-review" class="hidden min-h-screen px-4 py-8 state-fade">
+  <div class="max-w-7xl mx-auto">
+
+    <div class="mb-6 flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h1 class="text-2xl font-bold text-slate-900">Trip Review</h1>
+        <p id="review-summary" class="text-sm text-slate-600 mt-1"></p>
+      </div>
+      <button id="reset-link-top" class="text-sm text-slate-600 hover:text-slate-900 underline underline-offset-2">Start over with new documents</button>
+    </div>
+
+    <!-- Cross-document agreement panel (only shows if relevant) -->
+    <div id="cross-doc-panel" class="hidden bg-white rounded-xl border border-slate-200 p-5 mb-6">
+      <h2 class="text-base font-semibold text-slate-900 mb-3">Cross-Document Field Comparison</h2>
+      <p class="text-xs text-slate-500 mb-4">Fields appearing on multiple uploaded documents. Mismatches highlighted for reviewer attention.</p>
+      <div id="cross-doc-table" class="overflow-x-auto"></div>
+    </div>
+
+    <!-- Per-document review cards -->
+    <div id="documents-container" class="space-y-6"></div>
+
+    <!-- Approval section -->
+    <div class="mt-8 bg-white rounded-xl border border-slate-200 p-6">
+      <label class="block text-xs font-medium text-slate-600 mb-2">Reviewer notes (optional, sent to operations on rejection)</label>
+      <textarea id="reviewer-notes" rows="3" class="w-full text-sm border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500" placeholder="Add any clarifying remarks for the operations team..."></textarea>
+
+      <div class="flex gap-3 mt-5">
+        <button id="approve-btn" class="flex-1 bg-sky-600 hover:bg-sky-700 text-white font-semibold py-3 px-6 rounded-lg transition-colors duration-200">
+          Approve Trip
+        </button>
+        <button id="reset-link" class="px-6 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium py-3 rounded-lg">
+          Start over
+        </button>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ========== STATE: APPROVED SUCCESS ========== -->
+<div id="state-success" class="hidden min-h-screen flex items-center justify-center px-4 py-12">
+  <div class="max-w-md w-full text-center state-fade">
+    <div class="w-20 h-20 mx-auto bg-emerald-100 rounded-full flex items-center justify-center mb-6">
+      <svg class="w-12 h-12 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5" />
+      </svg>
+    </div>
+    <h1 class="text-3xl font-bold text-slate-900 mb-2">Trip approved</h1>
+    <p class="text-slate-600 mb-6">Payment will be processed via the existing approval queue.</p>
+
+    <div id="success-summary" class="bg-white border border-slate-200 rounded-xl p-5 text-left mb-6 space-y-2"></div>
+
+    <button id="upload-another-btn" class="bg-sky-600 hover:bg-sky-700 text-white font-medium py-3 px-8 rounded-lg transition-colors duration-200">
+      Process another trip
+    </button>
+
+    <p id="approved-timestamp" class="text-xs text-slate-500 mt-6"></p>
+  </div>
+</div>
+
+<!-- ========== ERROR STATE ========== -->
+<div id="state-error" class="hidden min-h-screen flex items-center justify-center px-4 py-12">
+  <div class="max-w-md w-full text-center state-fade">
+    <div class="w-20 h-20 mx-auto bg-rose-100 rounded-full flex items-center justify-center mb-6">
+      <svg class="w-12 h-12 text-rose-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 3.75h.008v.008H12v-.008Z" />
+      </svg>
+    </div>
+    <h1 class="text-2xl font-bold text-slate-900 mb-2">Something went wrong</h1>
+    <p id="error-message" class="text-slate-600 mb-6"></p>
+    <button id="error-retry-btn" class="bg-sky-600 hover:bg-sky-700 text-white font-medium py-3 px-8 rounded-lg">Try again</button>
+  </div>
+</div>
+
+<!-- ========== APPROVAL CONFIRMATION MODAL ========== -->
+<div id="approve-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center px-4 bg-slate-900/50">
+  <div class="bg-white rounded-xl shadow-xl max-w-2xl w-full p-6 max-h-[85vh] overflow-y-auto">
+    <h3 class="text-lg font-semibold text-slate-900 mb-2">Confirm trip approval</h3>
+    <p class="text-sm text-slate-500 mb-4">Review the final values across all documents before approving.</p>
+    <div id="modal-summary" class="space-y-4 mb-3"></div>
+    <div id="modal-notes-row" class="hidden bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-900 mb-4">
+      <span class="font-semibold">Reviewer notes:</span>
+      <p id="modal-notes-text" class="mt-1"></p>
+    </div>
+    <div class="flex gap-3 mt-5">
+      <button id="modal-cancel" class="flex-1 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium py-2.5 px-4 rounded-lg">Cancel</button>
+      <button id="modal-confirm" class="flex-1 bg-sky-600 hover:bg-sky-700 text-white font-medium py-2.5 px-4 rounded-lg">Confirm approval</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ============================================================
+// State management
+// ============================================================
+
+// ── CONFIGURE THIS ──────────────────────────────────────────
+// Change API_BASE if your FastAPI server runs on a different
+// host or port. Default matches `uvicorn app.main:app --port 8000`
+const API_BASE = 'http://localhost:8000';
+// ────────────────────────────────────────────────────────────
+const POLL_INTERVAL_MS = 2000;
+const POLL_TIMEOUT_MS = 180000; // 3 min — accommodates handwriting fallback + multi-page
+
+const state = {
+  selectedFiles: [], // [{ file: File, objectUrl: string }]
+  documentResults: [], // [{ filename, documentId, result, fieldEdits: {fieldName: editedValue}, objectUrl }]
+  pollingHandle: null,
+  processingStatusInterval: null,
+};
+
+const FIELD_CONFIG = [
+  { key: 'invoice_no', label: 'Invoice Number' },
+  { key: 'gstin', label: 'GSTIN' },
+  { key: 'vehicle_no', label: 'Vehicle Number' },
+  { key: 'ewb_no', label: 'E-Way Bill Number' },
+  { key: 'invoice_date', label: 'Invoice Date' },
+  { key: 'total_amount', label: 'Total Amount' },
+  { key: 'lr_no', label: 'LR Number' },
+];
+
+const DOC_TYPE_LABELS = {
+  invoice: 'Invoice',
+  lr: 'Lorry Receipt',
+  ewb: 'E-Way Bill',
+  pod: 'Proof of Delivery',
+  load_memo: 'Load Memo',
+  unknown: 'Unidentified',
+};
+
+const DOC_TYPE_COLORS = {
+  invoice: 'bg-indigo-100 text-indigo-800',
+  lr: 'bg-emerald-100 text-emerald-800',
+  ewb: 'bg-amber-100 text-amber-800',
+  pod: 'bg-purple-100 text-purple-800',
+  load_memo: 'bg-blue-100 text-blue-800',
+  unknown: 'bg-slate-100 text-slate-700',
+};
+
+// ============================================================
+// Utilities
+// ============================================================
+const STATES = ['state-upload', 'state-processing', 'state-review', 'state-success', 'state-error'];
+
+function showState(stateId) {
+  STATES.forEach(id => {
+    document.getElementById(id).classList.toggle('hidden', id !== stateId);
+  });
+  document.getElementById('approve-modal').classList.add('hidden');
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function formatFileSize(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+// Confidence → action label and color
+function actionFromConfidence(conf) {
+  if (conf >= 0.90) return { label: 'Verified', color: 'bg-emerald-100 text-emerald-800', dotColor: 'bg-emerald-500' };
+  if (conf >= 0.70) return { label: 'Check', color: 'bg-amber-100 text-amber-800', dotColor: 'bg-amber-500' };
+  return { label: 'Review', color: 'bg-rose-100 text-rose-800', dotColor: 'bg-rose-500' };
+}
+
+// ============================================================
+// State 1: Upload (multi-file)
+// ============================================================
+function setupUploadState() {
+  const dropzone = document.getElementById('dropzone');
+  const fileInput = document.getElementById('file-input');
+  const uploadBtn = document.getElementById('upload-btn');
+  const addMoreBtn = document.getElementById('add-more-btn');
+
+  dropzone.addEventListener('click', () => fileInput.click());
+  addMoreBtn.addEventListener('click', e => { e.stopPropagation(); fileInput.click(); });
+
+  dropzone.addEventListener('dragover', e => {
+    e.preventDefault();
+    dropzone.classList.add('border-sky-600', 'bg-sky-100/50');
+  });
+  dropzone.addEventListener('dragleave', () => {
+    dropzone.classList.remove('border-sky-600', 'bg-sky-100/50');
+  });
+  dropzone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropzone.classList.remove('border-sky-600', 'bg-sky-100/50');
+    handleFiles(Array.from(e.dataTransfer.files));
+  });
+
+  fileInput.addEventListener('change', e => {
+    handleFiles(Array.from(e.target.files));
+    fileInput.value = ''; // allow re-selecting same file
+  });
+
+  uploadBtn.addEventListener('click', startUpload);
+}
+
+function handleFiles(files) {
+  const validExts = ['.jpg', '.jpeg', '.png', '.pdf'];
+  for (const file of files) {
+    const ext = '.' + file.name.split('.').pop().toLowerCase();
+    if (!validExts.includes(ext)) {
+      alert(`Skipping "${file.name}": unsupported file type`);
+      continue;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      alert(`Skipping "${file.name}": exceeds 20MB`);
+      continue;
+    }
+    // Skip if already added (by name + size)
+    if (state.selectedFiles.some(f => f.file.name === file.name && f.file.size === file.size)) continue;
+    state.selectedFiles.push({ file, objectUrl: URL.createObjectURL(file) });
+  }
+  renderFileList();
+}
+
+function renderFileList() {
+  const list = document.getElementById('file-list');
+  const items = document.getElementById('file-list-items');
+  const count = document.getElementById('file-count');
+  const uploadBtn = document.getElementById('upload-btn');
+
+  if (state.selectedFiles.length === 0) {
+    list.classList.add('hidden');
+    uploadBtn.disabled = true;
+    return;
+  }
+
+  list.classList.remove('hidden');
+  uploadBtn.disabled = false;
+  count.textContent = state.selectedFiles.length;
+  items.innerHTML = '';
+
+  state.selectedFiles.forEach((entry, i) => {
+    const row = document.createElement('div');
+    row.className = 'px-4 py-3 flex items-center justify-between gap-3 border-b border-slate-100 last:border-b-0';
+    row.innerHTML = `
+      <div class="flex items-center gap-3 min-w-0 flex-1">
+        <svg class="w-7 h-7 text-sky-500 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" />
+        </svg>
+        <div class="min-w-0 flex-1">
+          <p class="text-sm font-medium text-slate-900 truncate">${escapeHtml(entry.file.name)}</p>
+          <p class="text-xs text-slate-500">${formatFileSize(entry.file.size)}</p>
+        </div>
+      </div>
+      <button class="text-slate-400 hover:text-rose-600 p-1" data-remove-index="${i}">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
+        </svg>
+      </button>
+    `;
+    items.appendChild(row);
+  });
+
+  items.querySelectorAll('[data-remove-index]').forEach(btn => {
+    btn.addEventListener('click', e => {
+      const idx = parseInt(e.currentTarget.getAttribute('data-remove-index'));
+      URL.revokeObjectURL(state.selectedFiles[idx].objectUrl);
+      state.selectedFiles.splice(idx, 1);
+      renderFileList();
+    });
+  });
+}
+
+// ============================================================
+// State 2: Processing — sequential per-file upload
+// ============================================================
+async function startUpload() {
+  if (state.selectedFiles.length === 0) return;
+
+  showState('state-processing');
+  startProcessingMessageRotation();
+  state.documentResults = [];
+
+  const total = state.selectedFiles.length;
+  for (let i = 0; i < total; i++) {
+    const entry = state.selectedFiles[i];
+    document.getElementById('processing-progress').textContent = `Document ${i + 1} of ${total}`;
+    document.getElementById('processing-current').textContent = entry.file.name;
+
+    try {
+      const result = await processOneFile(entry.file);
+      state.documentResults.push({
+        filename: entry.file.name,
+        documentId: result.document_id,
+        result: result,
+        fieldEdits: {},
+        objectUrl: entry.objectUrl,
+        fileType: entry.file.type,
+      });
+    } catch (e) {
+      stopProcessingMessageRotation();
+      showError(`Failed processing "${entry.file.name}": ${e.message}`);
+      return;
+    }
+  }
+
+  stopProcessingMessageRotation();
+  renderReviewState();
+  showState('state-review');
+}
+
+async function processOneFile(file) {
+  const formData = new FormData();
+  formData.append('file', file);
+
+  const uploadResp = await fetch(`${API_BASE}/documents/upload`, {
+    method: 'POST',
+    body: formData,
+  });
+  if (!uploadResp.ok) {
+    const err = await uploadResp.json().catch(() => ({}));
+    throw new Error(err.detail || `Upload failed (HTTP ${uploadResp.status})`);
+  }
+  const uploadData = await uploadResp.json();
+  return await pollForResult(uploadData.document_id);
+}
+
+async function pollForResult(documentId) {
+  const start = Date.now();
+  while (Date.now() - start < POLL_TIMEOUT_MS) {
+    await new Promise(r => setTimeout(r, POLL_INTERVAL_MS));
+    try {
+      const resp = await fetch(`${API_BASE}/documents/${documentId}`);
+      if (!resp.ok) continue;
+      const data = await resp.json();
+      if (data.status === 'completed') return data;
+      if (data.status === 'failed') throw new Error(data.error_message || 'Processing failed');
+    } catch (e) {
+      if (e.message && e.message !== 'Failed to fetch') throw e;
+      // Network blip — continue polling
+    }
+  }
+  throw new Error('Processing timed out after 3 minutes');
+}
+
+function startProcessingMessageRotation() {
+  const messages = [
+    'Detecting text regions…',
+    'Recognizing characters…',
+    'Extracting structured fields…',
+    'Identifying document type…',
+  ];
+  let i = 0;
+  document.getElementById('processing-status').textContent = messages[0];
+  state.processingStatusInterval = setInterval(() => {
+    i = (i + 1) % messages.length;
+    document.getElementById('processing-status').textContent = messages[i];
+  }, 4000);
+}
+
+function stopProcessingMessageRotation() {
+  if (state.processingStatusInterval) {
+    clearInterval(state.processingStatusInterval);
+    state.processingStatusInterval = null;
+  }
+}
+
+// ============================================================
+// State 3: Review — renders all documents + cross-doc panel
+// ============================================================
+function renderReviewState() {
+  // Header summary
+  const docCount = state.documentResults.length;
+  const types = {};
+  state.documentResults.forEach(d => {
+    const t = d.result.extraction?.document_type || 'unknown';
+    types[t] = (types[t] || 0) + 1;
+  });
+  const summary = Object.entries(types)
+    .map(([t, n]) => `${n} ${DOC_TYPE_LABELS[t] || t}${n > 1 ? 's' : ''}`)
+    .join(', ');
+  document.getElementById('review-summary').textContent =
+    `${docCount} document${docCount > 1 ? 's' : ''}: ${summary}`;
+
+  // Cross-doc panel
+  renderCrossDocPanel();
+
+  // Per-document cards
+  renderDocumentCards();
+
+  document.getElementById('approve-btn').onclick = openApproveModal;
+  document.getElementById('reset-link').onclick = resetToUpload;
+  document.getElementById('reset-link-top').onclick = resetToUpload;
+}
+
+// Cross-doc agreement: for each field, gather the value from each doc that has it.
+// If ≥2 docs have the same field, show comparison. Otherwise omit.
+function buildCrossDocMap() {
+  const map = {}; // fieldKey -> [{docIdx, filename, docType, value, confidence}]
+  state.documentResults.forEach((d, idx) => {
+    const fields = d.result.extraction?.fields || {};
+    for (const [key, data] of Object.entries(fields)) {
+      if (!map[key]) map[key] = [];
+      // Use edited value if reviewer changed it
+      const edited = d.fieldEdits[key];
+      const finalValue = edited !== undefined ? edited : data.value;
+      map[key].push({
+        docIdx: idx,
+        filename: d.filename,
+        docType: d.result.extraction.document_type || 'unknown',
+        value: finalValue,
+        originalValue: data.value,
+        confidence: data.confidence,
+      });
+    }
+  });
+  // Filter to fields that appear on ≥2 docs
+  return Object.fromEntries(Object.entries(map).filter(([_, arr]) => arr.length >= 2));
+}
+
+function renderCrossDocPanel() {
+  const panel = document.getElementById('cross-doc-panel');
+  const tableContainer = document.getElementById('cross-doc-table');
+  const map = buildCrossDocMap();
+
+  const fieldsWithMultipleSources = Object.keys(map);
+  if (fieldsWithMultipleSources.length === 0) {
+    panel.classList.add('hidden');
+    return;
+  }
+  panel.classList.remove('hidden');
+
+  // Build a table: rows = fields, columns = each document
+  const docCount = state.documentResults.length;
+  let html = '<table class="min-w-full text-sm">';
+  html += '<thead><tr class="text-xs text-slate-500 uppercase tracking-wide border-b border-slate-200">';
+  html += '<th class="text-left py-2 pr-3 font-medium">Field</th>';
+  state.documentResults.forEach((d, idx) => {
+    const t = d.result.extraction?.document_type || 'unknown';
+    html += `<th class="text-left py-2 px-3 font-medium"><span class="${DOC_TYPE_COLORS[t]} px-2 py-0.5 rounded text-xs">${DOC_TYPE_LABELS[t]}</span><br><span class="text-[10px] text-slate-400 normal-case font-normal">${escapeHtml(d.filename.length > 20 ? d.filename.slice(0, 17) + '…' : d.filename)}</span></th>`;
+  });
+  html += '<th class="text-left py-2 pl-3 font-medium">Status</th>';
+  html += '</tr></thead><tbody>';
+
+  // Build a row per field that's in the map
+  FIELD_CONFIG.forEach(({ key, label }) => {
+    if (!map[key]) return;
+    const sources = map[key];
+    const valuesByDocIdx = Object.fromEntries(sources.map(s => [s.docIdx, s]));
+
+    // Strict matching: all values must be identical (case-insensitive trim)
+    const uniqueValues = [...new Set(sources.map(s => (s.value || '').trim().toUpperCase()))];
+    const allMatch = uniqueValues.length === 1;
+    const docsWithField = sources.length;
+
+    let statusBadge;
+    if (allMatch) {
+      statusBadge = `<span class="inline-flex items-center gap-1 text-emerald-700 text-xs font-medium"><svg class="w-3 h-3" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>Matches across ${docsWithField} docs</span>`;
+    } else {
+      statusBadge = `<span class="inline-flex items-center gap-1 text-rose-700 text-xs font-medium"><svg class="w-3 h-3" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>Mismatch across ${docsWithField} docs</span>`;
+    }
+
+    html += `<tr class="border-b border-slate-100 last:border-b-0 ${!allMatch ? 'bg-rose-50/50' : ''}">`;
+    html += `<td class="py-3 pr-3 font-medium text-slate-700">${label}</td>`;
+    for (let idx = 0; idx < docCount; idx++) {
+      const src = valuesByDocIdx[idx];
+      if (src) {
+        const cellHighlight = !allMatch ? 'font-semibold' : '';
+        html += `<td class="py-3 px-3 font-mono text-slate-900 ${cellHighlight}">${escapeHtml(src.value)}</td>`;
+      } else {
+        html += `<td class="py-3 px-3 text-slate-300">—</td>`;
+      }
+    }
+    html += `<td class="py-3 pl-3">${statusBadge}</td>`;
+    html += '</tr>';
+  });
+  html += '</tbody></table>';
+  tableContainer.innerHTML = html;
+}
+
+function renderDocumentCards() {
+  const container = document.getElementById('documents-container');
+  container.innerHTML = '';
+
+  state.documentResults.forEach((d, idx) => {
+    const ext = d.result.extraction || {};
+    const docType = ext.document_type || 'unknown';
+    const avgConf = ext.average_line_confidence || 0;
+    const qualPct = Math.round(avgConf * 100);
+
+    let qualText, qualClass;
+    if (avgConf >= 0.85) { qualText = `Good quality (${qualPct}%)`; qualClass = 'text-emerald-700'; }
+    else if (avgConf >= 0.70) { qualText = `Acceptable quality (${qualPct}%)`; qualClass = 'text-amber-700'; }
+    else { qualText = `Low quality (${qualPct}%) — fields may be unreliable`; qualClass = 'text-rose-700'; }
+
+    const card = document.createElement('div');
+    card.className = 'bg-white rounded-xl border border-slate-200 overflow-hidden';
+    card.innerHTML = `
+      <div class="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3 flex-wrap">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2 mb-1">
+            <span class="${DOC_TYPE_COLORS[docType]} px-2.5 py-0.5 text-xs font-semibold rounded uppercase tracking-wide">${DOC_TYPE_LABELS[docType]}</span>
+            ${ext.page_count > 1 ? `<span class="text-xs text-slate-500">${ext.page_count} pages</span>` : ''}
+          </div>
+          <p class="font-medium text-slate-900 truncate">${escapeHtml(d.filename)}</p>
+        </div>
+        <span class="text-xs font-semibold ${qualClass}">${qualText}</span>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 p-6">
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <p class="text-xs font-medium text-slate-600">Document preview</p>
+            <div class="flex items-center gap-1">
+              <button onclick="rotatePreview(${idx}, -90)" title="Rotate left"
+                class="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-800 transition-colors">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3"/>
+                </svg>
+              </button>
+              <button onclick="rotatePreview(${idx}, 90)" title="Rotate right"
+                class="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-800 transition-colors">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M15 15h6V9m0 0-6-6m6 6H9a6 6 0 0 0 0 12h3"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="bg-slate-50 rounded-lg overflow-auto flex items-start justify-center" style="max-height:500px;" id="image-container-${idx}">
+            ${d.fileType === 'application/pdf'
+              ? `<canvas id="pdf-canvas-${idx}" class="preview-img max-w-full"></canvas>`
+              : `<img src="${d.objectUrl}" alt="${escapeHtml(d.filename)}" class="preview-img w-full" id="img-preview-${idx}" />`}
+          </div>
+        </div>
+
+        <div>
+          <p class="text-xs font-medium text-slate-600 mb-3">Extracted fields</p>
+          <div id="fields-${idx}" class="space-y-3"></div>
+        </div>
+      </div>
+    `;
+    container.appendChild(card);
+
+    renderFieldsForDoc(idx);
+
+    // Render PDF preview via PDF.js
+    if (d.fileType === 'application/pdf') {
+      renderPdfPreview(idx, d.objectUrl);
+    }
+  });
+}
+
+// ── Rotation ─────────────────────────────────────────────────
+const previewRotation = {}; // idx -> degrees
+
+function rotatePreview(idx, delta) {
+  previewRotation[idx] = ((previewRotation[idx] || 0) + delta + 360) % 360;
+  const deg = previewRotation[idx];
+
+  // Image
+  const img = document.getElementById(`img-preview-${idx}`);
+  if (img) {
+    img.style.transform = `rotate(${deg}deg)`;
+    // Adjust container height for 90/270 deg so it doesn't clip
+    const container = document.getElementById(`image-container-${idx}`);
+    if (deg === 90 || deg === 270) {
+      img.style.width = '80%';
+      img.style.marginTop = '10%';
+      img.style.marginBottom = '10%';
+    } else {
+      img.style.width = '100%';
+      img.style.marginTop = '';
+      img.style.marginBottom = '';
+    }
+  }
+
+  // PDF canvas
+  const canvas = document.getElementById(`pdf-canvas-${idx}`);
+  if (canvas) {
+    canvas.style.transform = `rotate(${deg}deg)`;
+    const container = document.getElementById(`image-container-${idx}`);
+    if (deg === 90 || deg === 270) {
+      canvas.style.maxWidth = '80%';
+      canvas.style.margin = '10% auto';
+    } else {
+      canvas.style.maxWidth = '100%';
+      canvas.style.margin = '0 auto';
+    }
+  }
+}
+
+// ── PDF.js preview ───────────────────────────────────────────
+async function renderPdfPreview(idx, objectUrl) {
+  const canvas = document.getElementById(`pdf-canvas-${idx}`);
+  if (!canvas) return;
+
+  try {
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    const pdf = await pdfjsLib.getDocument(objectUrl).promise;
+    const page = await pdf.getPage(1); // render first page
+    const viewport = page.getViewport({ scale: 1.5 });
+
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    canvas.style.maxWidth = '100%';
+
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+  } catch (e) {
+    canvas.outerHTML = `<div class="text-center py-10 text-slate-400 text-sm">PDF preview failed: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function renderFieldsForDoc(idx) {
+  const d = state.documentResults[idx];
+  const fields = d.result.extraction?.fields || {};
+  const container = document.getElementById(`fields-${idx}`);
+  container.innerHTML = '';
+
+  const presentFields = FIELD_CONFIG.filter(f => fields[f.key]);
+
+  if (presentFields.length === 0) {
+    container.innerHTML = '<p class="text-sm text-slate-400 italic py-4">No structured fields could be extracted from this document.</p>';
+    return;
+  }
+
+  presentFields.forEach(({ key, label }) => {
+    const data = fields[key];
+    const action = actionFromConfidence(data.confidence);
+    const conf = Math.round(data.confidence * 100);
+    const ocrConf = Math.round((data.ocr_confidence || 0) * 100);
+    const fmtConf = Math.round((data.format_confidence || 0) * 100);
+    const isHandwriting = data.method === 'trocr_fallback';
+    const sourcePage = data.source_page;
+    const fieldId = `field-${idx}-${key}`;
+    const modifiedId = `modified-${idx}-${key}`;
+
+    const row = document.createElement('div');
+    row.innerHTML = `
+      <div class="flex items-start justify-between mb-1.5 gap-2">
+        <label class="text-sm font-medium text-slate-700">${label}</label>
+        <div class="flex items-center gap-1.5 flex-wrap justify-end">
+          <span id="${modifiedId}" class="hidden text-[10px] text-slate-500 italic">modified</span>
+          ${isHandwriting ? '<span class="text-[10px] text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded" title="Recovered via handwriting OCR">✏️ handwriting</span>' : ''}
+          ${sourcePage ? `<span class="text-[10px] text-slate-500">page ${sourcePage}</span>` : ''}
+          <span class="${action.color} text-xs font-semibold px-2 py-0.5 rounded cursor-help inline-flex items-center gap-1" title="OCR confidence: ${ocrConf}% · Format match: ${fmtConf}% · Combined: ${conf}%">
+            <span class="w-1.5 h-1.5 rounded-full ${action.dotColor}"></span>${action.label}
+          </span>
+        </div>
+      </div>
+      <input type="text" id="${fieldId}" value="${escapeHtml(data.value)}" data-original="${escapeHtml(data.value)}"
+        class="w-full text-sm border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 font-mono" />
+    `;
+    container.appendChild(row);
+
+    const input = document.getElementById(fieldId);
+    const modifiedTag = document.getElementById(modifiedId);
+    input.addEventListener('input', () => {
+      const isModified = input.value !== input.getAttribute('data-original');
+      modifiedTag.classList.toggle('hidden', !isModified);
+      if (isModified) {
+        d.fieldEdits[key] = input.value;
+      } else {
+        delete d.fieldEdits[key];
+      }
+      // Re-render cross-doc panel to reflect edits
+      renderCrossDocPanel();
+    });
+  });
+}
+
+// ============================================================
+// Approval flow + modal
+// ============================================================
+function openApproveModal() {
+  const summary = document.getElementById('modal-summary');
+  summary.innerHTML = '';
+
+  state.documentResults.forEach(d => {
+    const ext = d.result.extraction || {};
+    const fields = ext.fields || {};
+    const docType = ext.document_type || 'unknown';
+    const presentFields = FIELD_CONFIG.filter(f => fields[f.key]);
+
+    const docDiv = document.createElement('div');
+    docDiv.className = 'bg-slate-50 rounded-lg p-4';
+    let html = `<div class="flex items-center gap-2 mb-2">
+      <span class="${DOC_TYPE_COLORS[docType]} px-2 py-0.5 text-xs font-semibold rounded uppercase">${DOC_TYPE_LABELS[docType]}</span>
+      <span class="text-xs text-slate-700 truncate">${escapeHtml(d.filename)}</span>
+    </div>`;
+    if (presentFields.length === 0) {
+      html += '<p class="text-xs text-slate-500 italic">No structured fields extracted.</p>';
+    } else {
+      html += '<div class="grid grid-cols-2 gap-2 text-xs">';
+      presentFields.forEach(({ key, label }) => {
+        const orig = fields[key];
+        const editedValue = d.fieldEdits[key];
+        const finalValue = editedValue !== undefined ? editedValue : orig.value;
+        const wasEdited = editedValue !== undefined;
+        const action = actionFromConfidence(orig.confidence);
+
+        html += `
+          <div class="flex flex-col">
+            <span class="text-slate-500">${label}</span>
+            <span class="font-mono text-slate-900 break-all">${escapeHtml(finalValue)}</span>
+            ${wasEdited ? `<span class="text-[10px] text-sky-600">edited</span>` : ''}
+            <span class="${action.color} self-start text-[10px] px-1.5 py-0.5 rounded mt-0.5">${action.label}</span>
+          </div>
+        `;
+      });
+      html += '</div>';
+    }
+    docDiv.innerHTML = html;
+    summary.appendChild(docDiv);
+  });
+
+  // Notes
+  const notes = document.getElementById('reviewer-notes').value.trim();
+  const notesRow = document.getElementById('modal-notes-row');
+  if (notes) {
+    notesRow.classList.remove('hidden');
+    document.getElementById('modal-notes-text').textContent = notes;
+  } else {
+    notesRow.classList.add('hidden');
+  }
+
+  document.getElementById('approve-modal').classList.remove('hidden');
+}
+
+function setupModal() {
+  document.getElementById('modal-cancel').addEventListener('click', () => {
+    document.getElementById('approve-modal').classList.add('hidden');
+  });
+  document.getElementById('modal-confirm').addEventListener('click', confirmApproval);
+  document.getElementById('approve-modal').addEventListener('click', e => {
+    if (e.target.id === 'approve-modal') {
+      document.getElementById('approve-modal').classList.add('hidden');
+    }
+  });
+}
+
+function confirmApproval() {
+  const summaryEl = document.getElementById('success-summary');
+  summaryEl.innerHTML = '';
+
+  const docCount = state.documentResults.length;
+  const types = {};
+  state.documentResults.forEach(d => {
+    const t = d.result.extraction?.document_type || 'unknown';
+    types[t] = (types[t] || 0) + 1;
+  });
+
+  const rows = [
+    { label: 'Documents', value: `${docCount}` },
+    { label: 'Types', value: Object.entries(types).map(([t, n]) => `${n} ${DOC_TYPE_LABELS[t] || t}`).join(', ') },
+  ];
+
+  // Find total amount across docs (prefer invoice)
+  let totalAmount = null;
+  for (const d of state.documentResults) {
+    const fields = d.result.extraction?.fields || {};
+    if (fields.total_amount && (d.result.extraction.document_type === 'invoice' || !totalAmount)) {
+      totalAmount = d.fieldEdits.total_amount !== undefined ? d.fieldEdits.total_amount : fields.total_amount.value;
+      if (d.result.extraction.document_type === 'invoice') break;
+    }
+  }
+  if (totalAmount) rows.push({ label: 'Total amount', value: '₹ ' + totalAmount });
+
+  // Find vehicle
+  let vehicle = null;
+  for (const d of state.documentResults) {
+    const fields = d.result.extraction?.fields || {};
+    if (fields.vehicle_no && !vehicle) {
+      vehicle = d.fieldEdits.vehicle_no !== undefined ? d.fieldEdits.vehicle_no : fields.vehicle_no.value;
+    }
+  }
+  if (vehicle) rows.push({ label: 'Vehicle', value: vehicle });
+
+  rows.forEach(({ label, value }) => {
+    const div = document.createElement('div');
+    div.className = 'flex justify-between text-sm';
+    div.innerHTML = `<span class="text-slate-500">${label}</span><span class="font-medium text-slate-900 truncate ml-3 text-right">${escapeHtml(value)}</span>`;
+    summaryEl.appendChild(div);
+  });
+
+  const now = new Date();
+  document.getElementById('approved-timestamp').textContent =
+    `Approved at ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+
+  showState('state-success');
+  document.getElementById('upload-another-btn').onclick = resetToUpload;
+}
+
+// ============================================================
+// Reset / Error
+// ============================================================
+function resetToUpload() {
+  state.selectedFiles.forEach(f => URL.revokeObjectURL(f.objectUrl));
+  state.documentResults.forEach(d => { if (d.objectUrl) URL.revokeObjectURL(d.objectUrl); });
+  state.selectedFiles = [];
+  state.documentResults = [];
+  if (state.pollingHandle) clearTimeout(state.pollingHandle);
+  stopProcessingMessageRotation();
+
+  document.getElementById('file-input').value = '';
+  document.getElementById('reviewer-notes').value = '';
+  Object.keys(previewRotation).forEach(k => delete previewRotation[k]);
+  renderFileList();
+  showState('state-upload');
+}
+
+function showError(message) {
+  document.getElementById('error-message').textContent = message;
+  showState('state-error');
+  document.getElementById('error-retry-btn').onclick = resetToUpload;
+}
+
+// ============================================================
+// Boot
+// ============================================================
+document.addEventListener('DOMContentLoaded', () => {
+  setupUploadState();
+  setupModal();
+  showState('state-upload');
+  checkBackendHealth();
+});
+
+async function checkBackendHealth() {
+  const banner = document.getElementById('health-banner');
+  const dot = document.getElementById('health-dot');
+  const text = document.getElementById('health-text');
+
+  try {
+    const resp = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(4000) });
+    const data = await resp.json();
+
+    banner.classList.remove('hidden');
+    if (data.status === 'ok') {
+      banner.className = banner.className.replace(/bg-\S+/g, '').trim();
+      banner.classList.add('bg-emerald-50', 'border', 'border-emerald-200', 'text-emerald-800');
+      dot.className = 'w-2 h-2 rounded-full flex-shrink-0 bg-emerald-500';
+      text.textContent = 'Backend connected — Postgres and Redis are healthy';
+    } else {
+      banner.classList.add('bg-amber-50', 'border', 'border-amber-200', 'text-amber-800');
+      dot.className = 'w-2 h-2 rounded-full flex-shrink-0 bg-amber-500';
+      const bad = Object.entries(data.components || {})
+        .filter(([, v]) => v !== 'ok')
+        .map(([k]) => k)
+        .join(', ');
+      text.textContent = `Backend degraded — check: ${bad}`;
+    }
+  } catch {
+    banner.classList.remove('hidden');
+    banner.classList.add('bg-rose-50', 'border', 'border-rose-200', 'text-rose-800');
+    dot.className = 'w-2 h-2 rounded-full flex-shrink-0 bg-rose-500';
+    text.textContent = `Cannot reach backend at ${API_BASE} — is the API server running?`;
+  }
+}
+</script>
+
+</body>
+</html>

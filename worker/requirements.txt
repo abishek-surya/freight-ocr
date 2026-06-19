@@ -1,0 +1,22 @@
+redis==5.1.0
+rq==2.0.0
+psycopg2-binary==2.9.9
+sqlalchemy==2.0.35
+python-dotenv==1.0.1
+pydantic==2.9.2
+pydantic-settings==2.6.0
+
+# OCR stack
+paddlepaddle==3.0.0
+paddleocr==3.0.0
+
+# Field extraction
+rapidfuzz==3.10.1
+
+# PDF support
+pdf2image==1.17.0
+
+# Handwriting fallback (TrOCR via HuggingFace transformers)
+transformers==4.44.2
+torch==2.4.1
+torchvision==0.19.1
